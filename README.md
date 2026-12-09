@@ -1,12 +1,43 @@
-# Autoregressive Speech Prediction
+# 自回归语音预测 / Autoregressive Speech Prediction
+
+[简体中文](#zh-cn) · [English](#english)
+
+<a id="zh-cn"></a>
+
+## 简体中文
+
+本项目比较 **EnCodec** 和 **FACodec** 在相同时间跨度下的自回归语音预测表现。两条路线使用相同的训练语音裁剪和更新预算。每个切点提供 **1 秒观测语音**，模型生成后续 **200 毫秒**，再将十段预测拼接为 **2 秒**进行评分。正式测试覆盖 **223 条配对语音**。两套 Transformer 的平均 STOI 和宽带 PESQ 均低于各自的重复末帧基线。
+
+- [主结果表](stage5-results/main_results.csv)包括模型预测、重复末帧和真实 token 重建。
+- [论文表 4 对照](stage5-results/paper_table4_comparison.csv)并列展示本项目与 Wang 等人的结果。论文按单帧预测，项目采用 200 毫秒预测，两套分数应结合协议差异解读。
+- [逐语句配对差值](stage5-results/paired_differences.csv)记录同一批样本上各方法的差值。三项指标为 STOI、宽带 PESQ 和 DNSMOS P.835 OVRL。
+
+### 复现步骤
+
+1. **准备数据和权重。** 从课程发放渠道取得语音压缩包，按 [数据与权重](#data-assets)核对 SHA-256。解压后应有 `si_tr_s`、`si_dt_05` 和 `si_et_05` 三个目录。EnCodec、FACodec 和 DNSMOS 权重按表中路径获取。课程档案与原始 WSJCAM0 发行版的等价性尚未核实。
+2. **配置环境。** 训练和编解码使用 Windows、Python 3.12、PyTorch / TorchAudio 2.6.0+cu124。评分使用 Python 3.9 CPU 环境及固定版本的 pystoi、PESQ 和 ONNX Runtime。安装命令和 CUDA 自检见 [运行环境](#environments)。
+3. **重新训练。** 先生成数据清单，再按 [训练命令](#training)新建运行目录并生成固定裁剪计划。两条路线各用 12,776 条语句训练两轮，共 6,388 步。检查点保存模型和优化器状态，同一运行目录可续跑。
+4. **验证和测试。** 按 [验证与评分](#evaluation)先跑验证，再锁定解码策略、评分窗口和测试切点。重新运行时，基于渲染预算选取的测试子集可能随硬件吞吐量变化。
+5. **复算正式主表。** 按 [小样本验证与主表复算](#audit)解压归档结果后运行 `verify_results.py`，可从 1,338 行逐语句评分重算 6 行主结果。运行小样本流程需要外置数据和权重，单独复算主表只需要仓库内的评分归档。
+
+### 外部来源与 AI 使用
+
+方法参考 Wang、Yang 和 Wang 的论文，并使用 Meta EnCodec、Amphion FACodec 和 Microsoft DNS Challenge 发布的实现或权重。OpenAI Codex 协助编程、实验、分析和文档起草。来源和版本见 [英文来源说明](#sources)。
+
+<a id="english"></a>
+
+## English
+
 
 A matched EnCodec and FACodec comparison on 223 test utterances. Both models predict 200 ms from one second of observed speech. Neither model improved mean STOI or PESQ over the repeat-last-frame baseline. See [main results](stage5-results/main_results.csv) and [paper comparison](stage5-results/paper_table4_comparison.csv).
 
-# Reproduce the EnCodec and FACodec speech-prediction experiment
+
 
 Run the PowerShell commands from the project root, where this README is located. The reference run uses Windows, an RTX 3060 Laptop GPU, CUDA 12.4, and 16 kHz mono evaluation audio. The submission includes the formal plan, locked protocol, saved scores, derived tables, and numerical error-case evidence. Obtain the course data and pretrained codec and metric weights separately.
 
-## 1. Data and pretrained assets
+<a id="data-assets"></a>
+
+### 1. Data and pretrained assets
 
 Download the course archive from the link in the assignment PDF through Blackboard or the course distribution channel. Verify the archive before extracting it.
 
@@ -36,7 +67,9 @@ c8fa7b8d79ccd915e6c3b19cd3c9d5f4cba3fbeb794a2e598d7e31db8efee47e  ns3_facodec_en
 269fbebdb513aa23cddfbb593542ecc540284a91849ac50516870e1ac78f6edd  sig_bak_ovr.onnx
 ```
 
-## 2. Environments
+<a id="environments"></a>
+
+### 2. Environments
 
 ### CUDA model and codec environment
 
@@ -81,7 +114,9 @@ Copy-Item .stage2-conda/pesq/Lib/site-packages/* .stage2-py39 -Recurse -Force
 & $metric -c "import numpy,scipy,pystoi,pesq,onnxruntime; print(numpy.__version__,scipy.__version__,onnxruntime.__version__)"
 ```
 
-## 3. Manifests and fresh training
+<a id="training"></a>
+
+### 3. Manifests and fresh training
 
 Generate the manifests from the extracted course archive. The verified split counts are 12,776 train, 1,206 validation, and 651 test. A fresh run reuses the archived audio/crop plan and configuration so both codecs process the same waveforms.
 
@@ -103,7 +138,9 @@ foreach ($codec in 'encodec','facodec') {
 
 Each run creates a token cache, per-step `train.jsonl`, four model snapshots, and an atomically updated `latest.pt` containing model and optimizer states. Restart the second command with the same plan, settings, and run directory to resume from the latest committed step.
 
-## 4. Validation, inference, and scoring
+<a id="evaluation"></a>
+
+### 4. Validation, inference, and scoring
 
 On a new run, render and score validation before locking test. The validation scorer chooses a shared decoding strategy and scoring duration. The test renderer then uses the protocol's exact cut samples. The fresh budget-derived subset can vary with hardware timing. Use the archived protocol and archived matching checkpoints for the exact published 223-utterance test.
 
@@ -125,7 +162,9 @@ foreach ($codec in 'encodec','facodec') {
 
 The WAVs for each utterance contain the reference, Transformer, repeat-last-frame, and true-token reconstruction. Scoring writes paired summaries and per-utterance audio hashes to `test-scores.json`. With access to the original workspace, the same test render commands with `--run stage4-final` accept existing renders and regenerate missing WAVs from the matching checkpoints. The repository includes the locked test protocol and score logs for audit. A fresh end-to-end run builds its own checkpoints and locks its test set using measured timing.
 
-## 5. Clean-directory smoke test and formal table audit
+<a id="audit"></a>
+
+### 5. Clean-directory smoke test and formal table audit
 
 Expand the compressed archives before formal table verification. From the repository root, run:
 
@@ -153,7 +192,9 @@ if ($LASTEXITCODE) { throw 'Smoke scoring failed' }
 
 The original workspace can regenerate every analysis artifact with `& $metric stage5_analyze.py`. That analysis also reads the full archived validation and test WAV sets. The ZIP includes the saved tables and numerical error evidence.
 
-## Sources and AI assistance
+<a id="sources"></a>
+
+### Sources and AI assistance
 
 - Model and evaluation reference: [Wang, Yang, and Wang, 2026](https://doi.org/10.1016/j.csl.2025.101892), especially Section 5.2 and Table 4. The report identifies differences in forecast horizon, scoring, and archive provenance.
 - Code and checkpoints: Meta EnCodec, Amphion NaturalSpeech 3 FACodec, and Microsoft DNS Challenge, linked above. The metric implementations are [pystoi](https://pypi.org/project/pystoi/0.4.1/), [pesq](https://pypi.org/project/pesq/0.0.4/), and the [Microsoft DNSMOS scorer and ONNX weights](https://github.com/microsoft/DNS-Challenge/blob/master/DNSMOS/dnsmos_local.py). Bibliographic references appear in the report.
