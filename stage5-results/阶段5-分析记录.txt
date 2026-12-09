@@ -1,0 +1,67 @@
+阶段 5 · 结果与误差分析
+
+数据与主结果
+主表使用阶段 4 锁定的同一批 223 条语音。每种方法在每个切点处理 200 ms，
+将十段拼成 2 秒进行评分。逐条表给出原语句的评分起止时间和音频 SHA-256。
+指标为标准 STOI、16 kHz 宽带 PESQ、DNSMOS P.835 OVRL。逐条表另保留 SIG、BAK。
+DNSMOS 对短音频做重复以满足 9.01 秒模型窗口。
+
+平均 STOI / PESQ-WB / DNSMOS OVRL
+EnCodec Transformer         0.184802 / 1.057845 / 1.526185
+EnCodec 重复末帧             0.185479 / 1.069694 / 1.828177
+EnCodec 真实 token 重建      0.895718 / 2.503368 / 2.206437
+FACodec Transformer         0.157761 / 1.052660 / 2.099398
+FACodec 重复末帧             0.194163 / 1.091507 / 2.090899
+FACodec 真实 token 重建      0.884179 / 2.266973 / 2.610702
+
+逐语句配对
+两套 Transformer 的平均 STOI、PESQ 均低于各自重复末帧基线。
+EnCodec 的 STOI 平均差仅 −0.000677，实际在 116/223 条上高于基线。
+FACodec 的 STOI 平均差 −0.036402，78/223 条高于基线。FACodec 的
+DNSMOS OVRL 比自身基线高 0.008499，比 EnCodec Transformer 高 0.573213，
+同时 STOI 比 EnCodec Transformer 低 0.027041。两路 Oracle 相对各自模型的
+STOI 高约 0.711 / 0.726，说明提供真实目标 token 时可保留更多参考语音结构。
+Oracle 使用了真实目标信息，差值仅供分析，三项指标也未做显著性检验。
+
+覆盖与失败
+651 条中 7 条不足 3 秒，另有 421 条符合长度要求但未进入 300 秒渲染预算锁定清单。
+本次 223 条全部成功。1,338 个 codec×方法×语句组合、4,014 次指标计算无失败。
+
+论文 [1] 表 4 对照
+EnCodec Prediction 0.616 / 2.923 / 3.416，Oracle 0.845 / 3.220 / 3.647。
+FACodec Prediction 0.849 / 3.221 / 3.558，Oracle 0.889 / 3.420 / 3.659。
+论文单次预测一帧（EnCodec 20 ms、FACodec 12.5 ms），§5.2 拼接预测帧评分
+并排除初始上下文。项目使用 EnCodec 原生 13.33 ms、FACodec 原生 12.5 ms，
+每次分别预测 15 或 16 帧，统一为 200 ms，评分范围固定 2 秒并排除已知前缀。
+论文表 4 的精确聚合与评分窗口末端、PESQ 模式、DNSMOS 输出分量与短片段策略
+未核实。项目使用 223 条预锁定测试语音、token 分类模型，论文主模型估计嵌入后再量化。
+数值并列展示以交代方法与结果；不同协议下的差值不能归因于单一设计。
+[1] Wang, Yang & Wang. Computer Speech & Language 96, 101892. §5.2、表 4。
+https://pmc.ncbi.nlm.nih.gov/articles/PMC13290275/
+
+误差案例（从全部锁定音频按信号特征筛选的极端实例）
+1. 拼接不连续，EnCodec 443c020q，原语句 2.20 秒。200 ms 边界的相邻样本
+   绝对跳变为模型 0.2963、参考 0.0163、真实 token 重建 0.0762。模型跳变约为
+   附近 20 ms 相邻样本差 95 分位数的 3.77 倍。该段拼接可能产生瞬态伪影。
+2. 预测后段能量丢失，FACodec 443c020h，原语句 2.60–2.80 秒。首 50 ms 模型 RMS
+   0.04124，参考 0.05218，差 −2.04 dB。末 50 ms 模型 RMS 0.00164，参考 0.04851，
+   差 −29.43 dB。同段真实 token 重建末尾 RMS 为 0.03808。证据支持后段信号衰减，
+   本分析未做人耳音素标注。这两例用于说明现象，不能推断其发生频率。
+误差片段含同一时轴的参考、模型、重复末帧和真实 token 重建 WAV。
+
+唯一扩展实验（验证集）
+在读取扩展实验分数前固定方案。用同一批 8 条验证语音的归档贪心预测，在每个内部接缝
+两侧各作 5 ms 线性淡出/淡入，评分按原窗口。相对原信号的平均指标变化如下。
+EnCodec  +0.003503 / +0.019922 / +0.015405
+FACodec  +0.006442 / +0.011876 / −0.075062
+每条路线均有 8 个完整配对。该操作只修改接缝附近波形，观察结果限于这 8 条语音。
+正式测试使用阶段 4 原始归档分数。
+
+复现（PowerShell，在 FinalProject_SpeechPrediction 目录）
+$p = 'D:\anaconda'
+$env:PATH = "$p;$p\Library\bin;$p\Scripts;$env:PATH"
+$env:PYTHONPATH = (Resolve-Path .stage2-py39).Path
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:OMP_NUM_THREADS = '1'
+& "$p/python.exe" stage5_analyze.py

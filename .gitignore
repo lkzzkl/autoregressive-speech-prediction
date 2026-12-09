@@ -1,0 +1,15 @@
+.venv*/
+.stage2-*/
+.cuda-wheels/
+weights/
+final_proj_wsj0/
+manifests/
+clean-smoke/
+stage4-replay/
+__pycache__/
+*.pt
+*.pth
+*.onnx
+*.wav
+*.zip
+.env
